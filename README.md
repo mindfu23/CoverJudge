@@ -51,31 +51,41 @@ A cross-platform application (website, iOS, and Android) that allows users to sc
    Edit `.env` and add your API keys (see Environment Variables section below)
 
 4. **Run the development server**
+
+   Secret API keys are read by the Netlify Functions in `web/netlify/functions/`,
+   so use the Netlify CLI (which runs both Vite and the functions locally):
    ```bash
-   npm run dev
+   npx netlify dev
    ```
-   
-   The application will be available at `http://localhost:5173`
+
+   `npm run dev` still works for pure UI work, but AI summaries / OCR / Google
+   Books calls will fail without the functions running, so prefer `netlify dev`.
 
 ## 🔑 Environment Variables
 
-Create a `.env` file in the `web/` directory with the following variables:
+> **Security:** all secret API keys are read **server-side** by the Netlify
+> Functions and are **never** exposed to the browser. Do **not** add a `VITE_`
+> prefix to a secret key — Vite inlines `VITE_`-prefixed vars into the client
+> bundle (visible via view-source). Only the public affiliate tags keep `VITE_`.
 
-### AI Provider API Keys (at least one required)
+Create a `.env` file in the `web/` directory (for `netlify dev`), and set the
+same variables in the Netlify dashboard for deploys.
+
+### AI Provider API Keys (at least one required) — secret, server-side
 ```bash
-VITE_OPENAI_API_KEY=your_openai_api_key
-VITE_GEMINI_API_KEY=your_gemini_api_key
-VITE_ANTHROPIC_API_KEY=your_anthropic_api_key
-VITE_PERPLEXITY_API_KEY=your_perplexity_api_key
+OPENAI_API_KEY=your_openai_api_key
+GEMINI_API_KEY=your_gemini_api_key
+ANTHROPIC_API_KEY=your_anthropic_api_key
+PERPLEXITY_API_KEY=your_perplexity_api_key
 ```
 
-### Book Information APIs
+### Book Information APIs — secret, server-side
 ```bash
-VITE_GOOGLE_BOOKS_API_KEY=your_google_books_api_key  # Optional, improves rate limits
-VITE_GOOGLE_VISION_API_KEY=your_google_vision_api_key  # Required for OCR functionality
+GOOGLE_BOOKS_API_KEY=your_google_books_api_key  # Optional, improves rate limits
+GOOGLE_VISION_API_KEY=your_google_vision_api_key  # Required for OCR functionality
 ```
 
-### Affiliate Program IDs (optional)
+### Affiliate Program IDs (optional) — public, client-side
 ```bash
 VITE_AMAZON_ASSOCIATE_ID=your_amazon_associate_id
 VITE_BARNES_NOBLE_AFFILIATE_ID=your_barnes_noble_affiliate_id
@@ -164,9 +174,12 @@ CoverJudge/
 See [docs/adding-ai-provider.md](docs/adding-ai-provider.md) for a detailed guide.
 
 **Quick steps:**
-1. Create a new service file in `web/src/services/ai/`
-2. Implement the `generateSummary(bookInfo)` function
-3. Add the API key to `.env.example` and `.env`
+1. Create a new service file in `web/src/services/ai/` that POSTs to
+   `/.netlify/functions/ai-summary` with a new `provider` value
+2. Add a matching `case` (and `call…` helper) in
+   `web/netlify/functions/ai-summary.js` that reads the provider's secret key
+   from `process.env` — **never** a `VITE_` var
+3. Add the secret key (no `VITE_` prefix) to `.env.example` and `.env`
 4. Register the provider in `web/src/components/AISummary.jsx`
 
 ### Adding a New Retailer
@@ -190,7 +203,8 @@ The application should be tested with:
 ## 🐛 Troubleshooting
 
 **OCR not working?**
-- Ensure `VITE_GOOGLE_VISION_API_KEY` is set correctly
+- Ensure `GOOGLE_VISION_API_KEY` is set correctly (server-side, no `VITE_` prefix)
+- Make sure you're running via `netlify dev` so the OCR function is available
 - Check that the Google Vision API is enabled in your Google Cloud project
 - Try using a clearer image of the book cover
 

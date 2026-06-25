@@ -4,99 +4,105 @@ This guide explains how to add a new AI provider to CoverJudge.
 
 ## Overview
 
-CoverJudge uses a modular approach for AI providers. Each provider is implemented as a separate service module that exports a `generateSummary` function.
+CoverJudge uses a modular approach for AI providers. The architecture is split
+into two layers:
+
+- **Client service** (`web/src/services/ai/*.js`) — a thin module that exports
+  `generateSummary(bookInfo)` and POSTs `{ provider, bookInfo }` to the
+  `/.netlify/functions/ai-summary` proxy. **No API key ever lives here.**
+- **Server proxy** (`web/netlify/functions/ai-summary.js`) — reads the secret
+  key from `process.env`, calls the provider, and returns `{ summary }`.
+
+> **Security:** secret keys are read server-side only. **Never** read an API key
+> in client code (`import.meta.env.VITE_*`) — `VITE_`-prefixed vars are inlined
+> into the public client bundle and recoverable via view-source.
 
 ## Steps to Add a New AI Provider
 
-### 1. Create a New Service File
+### 1. Add a provider handler to the proxy
 
-Create a new file in `web/src/services/ai/` for your provider. For example, to add "NewAI":
+In `web/netlify/functions/ai-summary.js`, add a `call…` helper that reads the
+key from `process.env` and register it in the `PROVIDERS` map. For example, to
+add "NewAI":
+
+```javascript
+const callNewAI = async (prompt) => {
+  const apiKey = process.env.NEWAI_API_KEY;
+  if (!apiKey) throw new Error('NEWAI_API_KEY is not configured');
+
+  const res = await fetch('https://api.newai.com/v1/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      // Provider-specific parameters. `prompt` and SYSTEM_PROMPT are already
+      // built for you in the proxy.
+      prompt,
+      max_tokens: 1000,
+      temperature: 0.7,
+    }),
+  });
+  if (!res.ok) throw new Error(`NewAI API error ${res.status}: ${await res.text()}`);
+  const data = await res.json();
+  // Extract the summary — this varies per provider (see "Response Format" below).
+  return data.completion;
+};
+
+const PROVIDERS = {
+  perplexity: callPerplexity,
+  openai: callOpenAI,
+  claude: callClaude,
+  gemini: callGemini,
+  newai: callNewAI, // <-- register your provider here
+};
+```
+
+The shared `createPrompt(bookInfo)` and `SYSTEM_PROMPT` already exist in the
+proxy, so you don't need to rebuild the prompt per provider.
+
+### 2. Create the client service file
+
+Create `web/src/services/ai/newai.js` — a thin wrapper that just names the
+provider. It is identical to the other service files apart from the `provider`
+value:
 
 ```javascript
 // web/src/services/ai/newai.js
 import axios from 'axios';
 
-const NEW_AI_API_URL = 'https://api.newai.com/v1/completions';
+const ENDPOINT = '/.netlify/functions/ai-summary';
 
-/**
- * Generate a book summary using NewAI
- * @param {Object} bookInfo - Book information object
- * @returns {Promise<string>} Generated summary
- */
 export const generateSummary = async (bookInfo) => {
   try {
-    const apiKey = import.meta.env.VITE_NEW_AI_API_KEY;
-    
-    if (!apiKey) {
-      throw new Error('NewAI API key is not configured');
-    }
-
-    const prompt = createPrompt(bookInfo);
-
-    const response = await axios.post(
-      NEW_AI_API_URL,
-      {
-        // Add the specific parameters for your AI provider
-        prompt: prompt,
-        max_tokens: 1000,
-        temperature: 0.7
-      },
-      {
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json'
-        }
-      }
-    );
-
-    // Extract the summary from the response
-    // This will vary based on the API structure
-    return response.data.completion;
+    const response = await axios.post(ENDPOINT, { provider: 'newai', bookInfo });
+    return response.data.summary;
   } catch (error) {
     console.error('Error generating summary with NewAI:', error);
-    throw new Error('Failed to generate summary using NewAI');
+    const message =
+      error.response?.data?.error || 'Failed to generate summary using NewAI';
+    throw new Error(message);
   }
 };
 
-/**
- * Create a prompt for the AI based on book information
- * @param {Object} bookInfo - Book information
- * @returns {string} Formatted prompt
- */
-const createPrompt = (bookInfo) => {
-  return `Please provide a comprehensive summary of the following book:
-
-Title: ${bookInfo.title}
-Author(s): ${bookInfo.authors.join(', ')}
-Published: ${bookInfo.publishedDate}
-${bookInfo.description ? `Description: ${bookInfo.description}` : ''}
-
-Please include:
-1. A brief overview of the book
-2. Main themes and key points
-3. The book's significance or impact (if known)
-4. Who would benefit from reading this book
-
-Keep the summary engaging and informative, around 300-400 words.`;
-};
-
 export default {
-  generateSummary
+  generateSummary,
 };
 ```
 
-### 2. Add Environment Variable
+### 3. Add the environment variable
 
-Add the API key configuration to `.env.example`:
+Add the **secret** key (no `VITE_` prefix) to `.env.example` and `web/.env.example`:
 
 ```bash
-# Add to .env.example
-VITE_NEW_AI_API_KEY=
+NEWAI_API_KEY=
 ```
 
-Don't forget to add your actual key to your local `.env` file and configure it in Netlify.
+Add your actual key to `web/.env` (for `netlify dev`) and to the Netlify
+dashboard for deploys.
 
-### 3. Update the AISummary Component
+### 4. Update the AISummary Component
 
 Import and register your new provider in `web/src/components/AISummary.jsx`:
 
@@ -114,10 +120,10 @@ const AI_PROVIDERS = {
 };
 ```
 
-### 4. Test Your Integration
+### 5. Test Your Integration
 
-1. Add your API key to the `.env` file
-2. Run the development server: `npm run dev`
+1. Add your API key to `web/.env`
+2. Run the dev server **with functions**: `npx netlify dev`
 3. Select your new AI provider from the dropdown
 4. Test generating a summary
 
@@ -125,18 +131,20 @@ const AI_PROVIDERS = {
 
 ### Authentication
 
-Different APIs use different authentication methods:
+Different APIs use different authentication methods (all applied **server-side**
+in the proxy):
 - **Bearer Token**: `Authorization: Bearer ${apiKey}` (OpenAI, Perplexity)
 - **API Key Header**: `x-api-key: ${apiKey}` (Anthropic)
 - **Query Parameter**: `?key=${apiKey}` (Google Gemini)
 
 ### Response Format
 
-Different APIs return responses in different formats. Make sure to extract the text correctly:
-- **OpenAI**: `response.data.choices[0].message.content`
-- **Gemini**: `response.data.candidates[0].content.parts[0].text`
-- **Claude**: `response.data.content[0].text`
-- **Perplexity**: `response.data.choices[0].message.content`
+Different APIs return responses in different formats. Extract the text correctly
+in your `call…` helper:
+- **OpenAI**: `data.choices[0].message.content`
+- **Gemini**: `data.candidates[0].content.parts[0].text`
+- **Claude**: `data.content[0].text`
+- **Perplexity**: `data.choices[0].message.content`
 
 ### Rate Limits and Error Handling
 
@@ -148,16 +156,20 @@ Consider implementing:
 
 ## Best Practices
 
-1. **Keep the interface consistent**: All providers should export a `generateSummary(bookInfo)` function
-2. **Use environment variables**: Never hardcode API keys
-3. **Add proper error handling**: Provide meaningful error messages
-4. **Document API requirements**: Note any specific requirements (model names, parameters, etc.)
-5. **Test thoroughly**: Test with various books and edge cases
+1. **Keep keys server-side**: provider calls and `process.env` reads belong in
+   `ai-summary.js`, never in `web/src/`
+2. **Keep the interface consistent**: every client service exports
+   `generateSummary(bookInfo)` and posts a `provider` value
+3. **Add proper error handling**: surface the proxy's `error` message to the user
+4. **Document API requirements**: note model names, parameters, etc.
+5. **Test thoroughly**: test with various books and edge cases
 
 ## Example Providers
 
 See the existing implementations for reference:
-- `web/src/services/ai/openai.js` - OpenAI ChatGPT
-- `web/src/services/ai/gemini.js` - Google Gemini
-- `web/src/services/ai/claude.js` - Anthropic Claude
-- `web/src/services/ai/perplexity.js` - Perplexity AI
+- Proxy handlers: `web/netlify/functions/ai-summary.js`
+- Client services:
+  - `web/src/services/ai/openai.js` - OpenAI ChatGPT
+  - `web/src/services/ai/gemini.js` - Google Gemini
+  - `web/src/services/ai/claude.js` - Anthropic Claude
+  - `web/src/services/ai/perplexity.js` - Perplexity AI

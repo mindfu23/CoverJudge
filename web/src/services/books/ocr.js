@@ -1,47 +1,22 @@
 import axios from 'axios';
 
-const GOOGLE_VISION_API_URL = 'https://vision.googleapis.com/v1/images:annotate';
+const ENDPOINT = '/.netlify/functions/ocr';
 
 /**
- * Extract text from an image using Google Vision API OCR
+ * Extract text from an image using Google Vision OCR (via server-side proxy).
+ * The API key never touches the browser — it lives in the Netlify Function.
  * @param {string} imageBase64 - Base64 encoded image
  * @returns {Promise<string>} Extracted text
  */
 export const extractTextFromImage = async (imageBase64) => {
   try {
-    const apiKey = import.meta.env.VITE_GOOGLE_VISION_API_KEY;
-    
-    if (!apiKey) {
-      throw new Error('Google Vision API key is not configured');
-    }
-
-    const response = await axios.post(
-      `${GOOGLE_VISION_API_URL}?key=${apiKey}`,
-      {
-        requests: [
-          {
-            image: {
-              content: imageBase64
-            },
-            features: [
-              {
-                type: 'TEXT_DETECTION',
-                maxResults: 1
-              }
-            ]
-          }
-        ]
-      }
-    );
-
-    if (response.data.responses && response.data.responses[0].textAnnotations) {
-      return response.data.responses[0].textAnnotations[0].description;
-    }
-
-    return '';
+    const response = await axios.post(ENDPOINT, { imageBase64 });
+    return response.data.text || '';
   } catch (error) {
     console.error('Error performing OCR:', error);
-    throw new Error('Failed to extract text from image');
+    const message =
+      error.response?.data?.error || 'Failed to extract text from image';
+    throw new Error(message);
   }
 };
 
@@ -53,17 +28,17 @@ export const extractTextFromImage = async (imageBase64) => {
 export const processImageFile = (file) => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    
+
     reader.onload = (e) => {
       // Remove the data URL prefix (e.g., "data:image/jpeg;base64,")
       const base64 = e.target.result.split(',')[1];
       resolve(base64);
     };
-    
+
     reader.onerror = (error) => {
       reject(error);
     };
-    
+
     reader.readAsDataURL(file);
   });
 };
@@ -76,11 +51,11 @@ export const processImageFile = (file) => {
  */
 export const parseBookInfo = (text) => {
   const lines = text.split('\n').filter(line => line.trim().length > 0);
-  
+
   // Simple heuristic: first few lines are usually title, then author
   const title = lines[0] || '';
-  const author = lines.find(line => 
-    line.toLowerCase().includes('by ') || 
+  const author = lines.find(line =>
+    line.toLowerCase().includes('by ') ||
     line.match(/^[A-Z][a-z]+ [A-Z][a-z]+/)
   ) || lines[1] || '';
 

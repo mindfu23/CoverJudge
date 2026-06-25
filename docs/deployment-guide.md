@@ -27,21 +27,25 @@ In the Netlify dashboard:
 1. Go to **Site settings** → **Environment variables**
 2. Add the following variables (click "Add a variable" for each):
 
-**AI Provider Keys** (add at least one):
+> **Security:** secret keys are read server-side by the Netlify Functions and
+> must **not** have a `VITE_` prefix (that would inline them into the public
+> client bundle). Only the affiliate tags are public `VITE_` vars.
+
+**AI Provider Keys** (add at least one) — secret, server-side:
 ```
-VITE_OPENAI_API_KEY = your_actual_openai_key
-VITE_GEMINI_API_KEY = your_actual_gemini_key
-VITE_ANTHROPIC_API_KEY = your_actual_anthropic_key
-VITE_PERPLEXITY_API_KEY = your_actual_perplexity_key
+OPENAI_API_KEY = your_actual_openai_key
+GEMINI_API_KEY = your_actual_gemini_key
+ANTHROPIC_API_KEY = your_actual_anthropic_key
+PERPLEXITY_API_KEY = your_actual_perplexity_key
 ```
 
-**Book Information APIs**:
+**Book Information APIs** — secret, server-side:
 ```
-VITE_GOOGLE_BOOKS_API_KEY = your_google_books_key (optional)
-VITE_GOOGLE_VISION_API_KEY = your_google_vision_key (for OCR)
+GOOGLE_BOOKS_API_KEY = your_google_books_key (optional)
+GOOGLE_VISION_API_KEY = your_google_vision_key (for OCR)
 ```
 
-**Affiliate IDs** (optional):
+**Affiliate IDs** (optional) — public, client-side:
 ```
 VITE_AMAZON_ASSOCIATE_ID = your_amazon_associate_id
 VITE_BARNES_NOBLE_AFFILIATE_ID = your_bn_affiliate_id
@@ -73,16 +77,22 @@ Check build status:
 
 ## Alternative Deployment Options
 
+> The secret keys are served by Netlify Functions in `web/netlify/functions/`.
+> Any non-Netlify host must port these to its own serverless equivalent
+> (Vercel Functions, Cloudflare Workers, etc.) — a pure static host cannot hold
+> the keys safely.
+
 ### Vercel
 
 1. Install Vercel CLI: `npm i -g vercel`
-2. From the project root: `vercel`
-3. Follow the prompts
-4. Set environment variables in Vercel dashboard
+2. Port `web/netlify/functions/*` to Vercel Functions (`api/` routes)
+3. From the project root: `vercel`
+4. Set the secret environment variables (no `VITE_` prefix) in the Vercel dashboard
 
 ### GitHub Pages
 
-Not recommended due to lack of environment variable support for API keys.
+Not supported: a static-only host cannot run the serverless functions that hold
+the API keys, and putting the keys in the client bundle would expose them.
 
 ### Traditional Hosting
 
@@ -118,20 +128,22 @@ Not recommended due to lack of environment variable support for API keys.
 
 **Error: "Environment variable not set"**
 - Solution: Add the variable in Netlify/Vercel dashboard
-- Remember the `VITE_` prefix for Vite environment variables
+- Secret keys (AI providers, Google Vision/Books) use **no** prefix — they are
+  read by the Netlify Functions via `process.env`
+- Only the public affiliate tags use the `VITE_` prefix
 
 ### Site Loads but Features Don't Work
 
 **Book search not working:**
-- Verify `VITE_GOOGLE_BOOKS_API_KEY` or fallback to Open Library
-- Check browser console for API errors
+- Verify `GOOGLE_BOOKS_API_KEY` (server-side) or rely on the Open Library fallback
+- Check browser console and the function logs for API errors
 
 **AI summaries not working:**
 - Ensure at least one AI provider key is set
 - Check API key validity and account credits
 
 **OCR not working:**
-- Verify `VITE_GOOGLE_VISION_API_KEY` is set correctly
+- Verify `GOOGLE_VISION_API_KEY` is set correctly (server-side, no `VITE_` prefix)
 - Enable Google Vision API in Google Cloud Console
 
 **Affiliate links not showing:**

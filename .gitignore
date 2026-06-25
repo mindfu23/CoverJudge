@@ -43,3 +43,7 @@ mobile/android/app/build/
 tmp/
 temp/
 *.tmp
+
+# Claude Code
+.claude/
+CLAUDE.md
